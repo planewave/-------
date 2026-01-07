@@ -1,0 +1,6 @@
+edge-tts
+pydub
+google-generativeai
+python-dotenv
+openai
+aiohttp
