@@ -43,7 +43,7 @@ class StoryGenerator:
         with open(path, 'r', encoding='utf-8') as f:
             return f.read()
 
-    async def _call_llm(self, prompt: str, max_retries: int = 3) -> str:
+    async def _call_llm(self, prompt: str, max_retries: int = 3, temperature: float = 0.7, presence_penalty: float = 0.0, frequency_penalty: float = 0.0) -> str:
         if not self.client_ready:
             print("Error: Cannot call LLM without API Key.")
             return ""
@@ -55,7 +55,10 @@ class StoryGenerator:
                     model=self.model_name,
                     messages=[
                         {"role": "user", "content": prompt}
-                    ]
+                    ],
+                    temperature=temperature,
+                    presence_penalty=presence_penalty,
+                    frequency_penalty=frequency_penalty
                 )
                 content = response.choices[0].message.content
                 return self._clean_response(content)
@@ -80,8 +83,8 @@ class StoryGenerator:
         cleaned = re.sub(r'```', '', cleaned) # Remove end fences
         return cleaned.strip()
 
-    async def generate_concept(self, user_prompt: str = None):
-        print("Generating Concept...")
+    async def generate_concept(self, user_prompt: str = None, save: bool = True, temperature: float = 0.95) -> str:
+        print(f"Generating Concept (Temp: {temperature})...")
         prompt_template = self._read_prompt("01_concept.txt")
         
         # Inject user prompt if provided
@@ -94,13 +97,15 @@ class StoryGenerator:
         else:
             full_prompt = prompt_template
         
-        result = await self._call_llm(full_prompt)
+        # Use higher temperature for concepts to ensuring diversity
+        # Use presence_penalty to encourage new tokens
+        result = await self._call_llm(full_prompt, temperature=temperature, presence_penalty=0.3, frequency_penalty=0.3)
         
-        # Simple parsing logic (robustness improvements needed in future)
-        state = self._load_state()
-        state["concept_text"] = result
-        # Ideally parsing the result to fill specific fields
-        self._save_state(state)
+        if save and result:
+            state = self._load_state()
+            state["concept_text"] = result
+            self._save_state(state)
+            
         return result
 
     async def generate_outline(self, num_chapters: int = 5):
@@ -114,7 +119,7 @@ class StoryGenerator:
         # Replace {num_chapters} placeholder with actual number
         prompt_template = prompt_template.replace("{num_chapters}", str(num_chapters))
         full_prompt = f"Concept:\n{concept}\n\n{prompt_template}"
-        result = await self._call_llm(full_prompt)
+        result = await self._call_llm(full_prompt, temperature=0.7)
         
         state["outline_text"] = result
         self._save_state(state)
@@ -140,7 +145,8 @@ class StoryGenerator:
         
         full_prompt = f"{context}{prompt_template.format(chapter_num=chapter_num, chapter_title='(See Outline)', chapter_summary='(Refer to outline for this chapter)')}"
         
-        draft = await self._call_llm(full_prompt)
+        # Chapter drafting needs creativity but also coherence
+        draft = await self._call_llm(full_prompt, temperature=0.8)
         return draft
 
     async def polish_chapter(self, text: str):

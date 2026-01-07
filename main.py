@@ -116,65 +116,73 @@ async def run_pipeline(config: PipelineConfig):
     full_text = ""
     audio_paths = []
     
-    # Step 1: Generate Concept (with approval loop)
+    # Step 1: Generate Concept (with parallel generation and approval)
     if not run_state.get("concept_generated", False):
-        print(">> Step 1: Generating Concept")
+        print(">> Step 1: Generating Concepts (Batch of 3 for diversity)...")
         
         while True:
-            concept = await gen.generate_concept(user_prompt=config.user_prompt)
-            if not concept:
-                print("Failed to generate concept.")
+            # Generate 3 concepts in parallel to improve diversity and speed of selection
+            print(f"   Generating 3 candidate concepts concurrently...")
+            tasks = [
+                gen.generate_concept(user_prompt=config.user_prompt, save=False, temperature=0.95)
+                for _ in range(3)
+            ]
+            concepts = await asyncio.gather(*tasks)
+            
+            valid_concepts = [c for c in concepts if c]
+            if not valid_concepts:
+                print("Failed to generate any valid concepts. Retrying...")
+                continue
+            
+            # Show concept options
+            print("\n" + "=" * 50)
+            print("📖 生成了 3 个创意方案，请选择：")
+            print("=" * 50)
+            
+            for idx, concept in enumerate(valid_concepts):
+                preview = extract_concept_preview(concept)
+                print(f"\n📢 [方案 {idx + 1}]")
+                print("-" * 30)
+                print(preview)
+                print("-" * 30)
+            
+            print("\n请选择一个方案：")
+            print("  [1] 选择方案 1")
+            print("  [2] 选择方案 2")
+            print("  [3] 选择方案 3")
+            print("  [n] 不满意，重新生成一组")
+            print("  [q] 退出程序")
+            # print("  [f1/f2/f3] 查看某方案完整设定") # Optional: logic for full view
+
+            choice = input("\n请输入选择 (1/2/3/n/q): ").strip().lower()
+            
+            if choice == 'q':
+                print("用户取消，程序退出。")
                 return
             
-            # Show concept and ask for approval (unless auto-approve is enabled)
-            if config.skip_concept_approval:
-                print("Concept Generated (auto-approved).")
-                break
-            else:
-                # Extract title and pitch for concise display
-                preview = extract_concept_preview(concept)
+            elif choice == 'n':
+                print("\n>> 重新生成一组创意...")
+                continue
                 
-                print("\n" + "=" * 50)
-                print("📖 生成的创意梗概：")
-                print("=" * 50)
-                print(preview)
-                print("=" * 50)
-                print("\n请审批这个创意：")
-                print("  [y] 满意，继续生成大纲")
-                print("  [n] 不满意，重新生成创意")
-                print("  [q] 退出程序")
-                print("  [f] 查看完整概念设定")
-                
-                while True:
-                    choice = input("\n请输入选择 (y/n/q/f): ").strip().lower()
-                    if choice == 'f':
-                        print("\n" + "-" * 50)
-                        print("📋 完整概念设定：")
-                        print("-" * 50)
-                        print(concept)
-                        print("-" * 50)
-                        continue
-                    if choice in ['y', 'n', 'q']:
-                        break
-                    print("无效输入，请输入 y、n、q 或 f")
-                
-                if choice == 'y':
-                    print("✓ 创意已通过审批！")
-                    break
-                elif choice == 'q':
-                    print("用户取消，程序退出。")
-                    return
-                else:  # choice == 'n'
-                    print("\n>> 重新生成创意...")
-                    # Clear the concept in generator state to regenerate
+            elif choice in ['1', '2', '3']:
+                idx = int(choice) - 1
+                if idx < len(valid_concepts):
+                    concept = valid_concepts[idx]  # Fix: assign to 'concept' variable for later use
+                    print(f"✓ 已选择方案 {idx + 1}！")
+                    
+                    # Manual save since we verified it
                     gen_state = gen._load_state()
-                    gen_state["concept_text"] = ""
+                    gen_state["concept_text"] = concept
                     gen._save_state(gen_state)
-                    continue
-        
-        run_state["concept_generated"] = True
-        run_state["concept"] = concept
-        save_run_state(run_dir, run_state)
+                    
+                    run_state["concept_generated"] = True
+                    run_state["concept"] = concept
+                    save_run_state(run_dir, run_state)
+                    break
+                else:
+                    print("无效的选择。")
+            else:
+                print("无效输入，请输入 1-3, n 或 q")
     else:
         print(">> Step 1: Concept already generated (resuming)")
         concept = run_state.get("concept", "")
